@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -12,7 +13,6 @@
       --ink: #141414;
       --muted: #666666;
       --line: #deded9;
-      --accent: #141414;
     }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -162,6 +162,7 @@
       display: none;
     }
     .status {
+      margin-top: 10px;
       font-size: 0.84rem;
       color: var(--muted);
       min-height: 20px;
@@ -232,7 +233,7 @@
         <button id="retakeBtn" class="secondary" type="button">Reset</button>
         <button id="cameraBtn" class="secondary" type="button">Use Studio Pose</button>
       </div>
-      <div id="status" class="status"></div>
+      <div id="status" class="status">Ready.</div>
     </section>
 
     <section class="panel strip-box">
@@ -264,10 +265,11 @@
     const statusEl = document.getElementById("status");
     const sctx = stripCanvas.getContext("2d");
 
-    let capturedFrames = [];
+    let capturedCanvases = [];
     let useStudioFallback = false;
     let busy = false;
     let studioTick = 0;
+    let studioRaf = null;
 
     function applyFilterClass() {
       const cls = filterSelect.value === "bw" ? "filter-bw" : "filter-natural";
@@ -276,20 +278,23 @@
     }
 
     function drawStudioPose(ctx, w, h, frameIndex) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = "#ecebe6";
       ctx.fillRect(0, 0, w, h);
-      const shift = Math.sin(studioTick * 0.08 + frameIndex) * 14;
+      const shift = Math.sin(studioTick * 0.08 + frameIndex) * 18;
       ctx.fillStyle = "#1c1c1c";
       ctx.beginPath();
-      ctx.arc(w * 0.5 + shift * 0.4, h * 0.36, Math.min(w, h) * 0.13, 0, Math.PI * 2);
+      ctx.arc(w * 0.5 + shift * 0.5, h * 0.36, Math.min(w, h) * 0.14, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.roundRect(w * 0.31 + shift * 0.25, h * 0.52, w * 0.38, h * 0.34, 36);
+      ctx.roundRect(w * 0.28 + shift * 0.3, h * 0.53, w * 0.44, h * 0.34, 42);
       ctx.fill();
-      ctx.fillStyle = "#666";
-      ctx.font = "600 16px sans-serif";
+      ctx.fillStyle = "#555";
+      ctx.font = "700 20px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("CLASSICO STUDIO FRAME", w * 0.5, h * 0.92);
+      ctx.fillText("CLASSICO STUDIO POSE", w * 0.5, h * 0.93);
+      ctx.restore();
     }
 
     function startStudioLoop() {
@@ -299,10 +304,12 @@
       studioStage.width = 800;
       studioStage.height = 600;
       const gctx = studioStage.getContext("2d");
+      if (studioRaf) cancelAnimationFrame(studioRaf);
       function tick() {
+        if (!useStudioFallback) return;
         studioTick++;
         drawStudioPose(gctx, studioStage.width, studioStage.height, 0);
-        requestAnimationFrame(tick);
+        studioRaf = requestAnimationFrame(tick);
       }
       tick();
     }
@@ -311,7 +318,7 @@
       applyFilterClass();
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         startStudioLoop();
-        statusEl.textContent = "Studio pose active (camera unavailable).";
+        statusEl.textContent = "Studio pose active.";
         return;
       }
       try {
@@ -323,4 +330,183 @@
         useStudioFallback = false;
         studioStage.style.display = "none";
         video.style.display = "block";
-        statusEl
+        statusEl.textContent = "Camera ready.";
+      } catch (err) {
+        startStudioLoop();
+        statusEl.textContent = "Camera unavailable — Studio pose active.";
+      }
+    }
+
+    function captureSingleFrame(idx) {
+      const temp = document.createElement("canvas");
+      temp.width = 800;
+      temp.height = 600;
+      const tctx = temp.getContext("2d");
+      if (!useStudioFallback && video.readyState >= 2) {
+        tctx.save();
+        tctx.translate(temp.width, 0);
+        tctx.scale(-1, 1);
+        tctx.drawImage(video, 0, 0, temp.width, temp.height);
+        tctx.restore();
+      } else {
+        drawStudioPose(tctx, temp.width, temp.height, idx);
+      }
+      if (filterSelect.value === "bw") {
+        const img = tctx.getImageData(0, 0, temp.width, temp.height);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const c = Math.min(255, Math.max(0, (lum - 128) * 1.12 + 128));
+          d[i] = d[i + 1] = d[i + 2] = c;
+        }
+        tctx.putImageData(img, 0, 0);
+      }
+      return temp;
+    }
+
+    function wait(ms) {
+      return new Promise((r) => setTimeout(r, ms));
+    }
+
+    async function runCountdown() {
+      countdownEl.style.display = "flex";
+      for (let n = 3; n >= 1; n--) {
+        countdownEl.textContent = String(n);
+        await wait(650);
+      }
+      countdownEl.style.display = "none";
+    }
+
+    function renderStrip() {
+      const count = Math.max(1, Math.min(8, parseInt(shotsSelect.value, 10) || 4));
+      const padX = 28;
+      const topPad = 36;
+      const gap = 16;
+      const photoW = 384;
+      const photoH = 288;
+      const footerSpace = 110;
+      const totalH = topPad + count * photoH + (count - 1) * gap + footerSpace;
+
+      stripCanvas.width = padX * 2 + photoW;
+      stripCanvas.height = totalH;
+
+      sctx.fillStyle = "#ffffff";
+      sctx.fillRect(0, 0, stripCanvas.width, stripCanvas.height);
+
+      sctx.fillStyle = "#141414";
+      sctx.font = "700 18px sans-serif";
+      sctx.textAlign = "center";
+      sctx.fillText("CLASSICO", stripCanvas.width / 2, 24);
+
+      for (let i = 0; i < count; i++) {
+        const y = topPad + i * (photoH + gap);
+        sctx.fillStyle = "#f1f1ef";
+        sctx.fillRect(padX, y, photoW, photoH);
+        const frameCanvas = capturedCanvases[i];
+        if (frameCanvas) {
+          sctx.drawImage(frameCanvas, padX, y, photoW, photoH);
+        }
+      }
+
+      const bottomBase = topPad + count * photoH + (count - 1) * gap + 28;
+      const note = captionInput.value.trim();
+      const dateStr = new Date().toLocaleDateString("en-CA");
+
+      sctx.fillStyle = "#222222";
+      sctx.font = "500 14px sans-serif";
+      sctx.textAlign = "center";
+      if (note) {
+        sctx.fillText(note, stripCanvas.width / 2, bottomBase);
+      }
+
+      sctx.fillStyle = "#666666";
+      sctx.font = "400 12px sans-serif";
+      sctx.fillText(dateStr + "  •  Dema.dagash.2026", stripCanvas.width / 2, bottomBase + (note ? 24 : 8));
+    }
+
+    async function handleTakeStrip() {
+      if (busy) return;
+      if (!useStudioFallback && (!video.srcObject || video.readyState < 2)) {
+        startStudioLoop();
+      }
+      busy = true;
+      snapBtn.disabled = true;
+      capturedCanvases = [];
+      const total = parseInt(shotsSelect.value, 10) || 4;
+
+      for (let i = 0; i < total; i++) {
+        statusEl.textContent = `Shot ${i + 1} of ${total}...`;
+        await runCountdown();
+        capturedCanvases.push(captureSingleFrame(i));
+        renderStrip();
+      }
+
+      pngPreview.src = stripCanvas.toDataURL("image/png");
+      pngPreview.style.display = "block";
+      statusEl.textContent = "Strip ready to save or print.";
+      snapBtn.disabled = false;
+      busy = false;
+    }
+
+    async function handleSavePng() {
+      renderStrip();
+      const dataUrl = stripCanvas.toDataURL("image/png");
+      pngPreview.src = dataUrl;
+      pngPreview.style.display = "block";
+
+      try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        const file = new File([blob], "classico-strip.png", { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "Classico Strip" });
+          statusEl.textContent = "Saved / shared.";
+          return;
+        }
+      } catch (e) {}
+
+      const link = document.createElement("a");
+      link.download = "classico-strip.png";
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      statusEl.textContent = "PNG ready — you can also long-press the preview image.";
+    }
+
+    filterSelect.addEventListener("change", () => {
+      applyFilterClass();
+      if (capturedCanvases.length) renderStrip();
+    });
+    shotsSelect.addEventListener("change", renderStrip);
+    captionInput.addEventListener("input", renderStrip);
+    snapBtn.addEventListener("click", handleTakeStrip);
+    retakeBtn.addEventListener("click", () => {
+      capturedCanvases = [];
+      pngPreview.style.display = "none";
+      renderStrip();
+      statusEl.textContent = "Cleared.";
+    });
+    cameraBtn.addEventListener("click", () => {
+      if (!useStudioFallback) {
+        startStudioLoop();
+        statusEl.textContent = "Switched to Studio pose.";
+      } else {
+        initCamera();
+      }
+    });
+    savePngBtn.addEventListener("click", handleSavePng);
+    printBtn.addEventListener("click", () => {
+      renderStrip();
+      window.print();
+    });
+
+    renderStrip();
+    initCamera();
+  </script>
+</body>
+</html>
+
+    
+    
+      
