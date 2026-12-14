@@ -96,6 +96,16 @@
       color: #fff;
       background: rgba(0, 0, 0, 0.38);
       text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
+      z-index: 2;
+    }
+    .flash-overlay {
+      position: absolute;
+      inset: 0;
+      background: #ffffff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease-out;
+      z-index: 3;
     }
     .controls {
       margin-top: 14px;
@@ -136,7 +146,7 @@
       width: 20px;
       height: 20px;
       border-radius: 5px;
-      border: 1px solid rgba(0, 0, 0, 0.2);
+      border: 1px solid rgba(0, 0, 0, 0.25);
       background: #ffffff;
       flex-shrink: 0;
     }
@@ -205,9 +215,10 @@
     }
     .status {
       margin-top: 10px;
-      font-size: 0.84rem;
-      color: var(--muted);
-      min-height: 20px;
+      font-size: 0.86rem;
+      font-weight: 500;
+      color: var(--ink);
+      min-height: 22px;
       text-align: center;
     }
     footer {
@@ -243,6 +254,7 @@
         <video id="video" playsinline autoplay muted></video>
         <canvas id="studioStage" class="studio-stage mirrored" style="display: none;"></canvas>
         <div id="countdown" class="countdown">3</div>
+        <div id="flashOverlay" class="flash-overlay"></div>
       </div>
 
       <div class="controls">
@@ -281,7 +293,7 @@
         </div>
         <label class="field" style="grid-column: span 2;">
           Bottom Caption
-          <input id="captionInput" type="text" maxlength="36" placeholder="Write a note on your strip..." />
+          <input id="captionInput" type="text" maxlength="34" placeholder="Write a note on your strip..." />
         </label>
       </div>
 
@@ -309,6 +321,7 @@
     const video = document.getElementById("video");
     const studioStage = document.getElementById("studioStage");
     const countdownEl = document.getElementById("countdown");
+    const flashOverlay = document.getElementById("flashOverlay");
     const filterSelect = document.getElementById("filterSelect");
     const shotsSelect = document.getElementById("shotsSelect");
     const cameraSelect = document.getElementById("cameraSelect");
@@ -442,194 +455,4 @@
         tctx.save();
         if (isFrontCamera()) {
           tctx.translate(temp.width, 0);
-          tctx.scale(-1, 1);
-        }
-        tctx.drawImage(video, 0, 0, temp.width, temp.height);
-        tctx.restore();
-      } else {
-        drawStudioPose(tctx, temp.width, temp.height, idx);
-      }
-      if (filterSelect.value === "bw") {
-        const img = tctx.getImageData(0, 0, temp.width, temp.height);
-        const d = img.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const c = Math.min(255, Math.max(0, (lum - 128) * 1.12 + 128));
-          d[i] = d[i + 1] = d[i + 2] = c;
-        }
-        tctx.putImageData(img, 0, 0);
-      }
-      return temp;
-    }
-
-    function wait(ms) {
-      return new Promise((r) => setTimeout(r, ms));
-    }
-
-    async function runCountdown() {
-      countdownEl.style.display = "flex";
-      for (let n = 3; n >= 1; n--) {
-        countdownEl.textContent = String(n);
-        await wait(950);
-      }
-      countdownEl.style.display = "none";
-    }
-
-    function renderStrip() {
-      const count = Math.max(1, Math.min(8, parseInt(shotsSelect.value, 10) || 4));
-      const padX = 28;
-      const topPad = 36;
-      const gap = 16;
-      const photoW = 384;
-      const photoH = 288;
-      const footerSpace = 122;
-      const totalH = topPad + count * photoH + (count - 1) * gap + footerSpace;
-      const frameColor = frameColorInput.value || "#ffffff";
-      const dark = isDarkHex(frameColor);
-
-      stripCanvas.width = padX * 2 + photoW;
-      stripCanvas.height = totalH;
-      stripCanvas.style.background = frameColor;
-
-      sctx.fillStyle = frameColor;
-      sctx.fillRect(0, 0, stripCanvas.width, stripCanvas.height);
-
-      sctx.fillStyle = dark ? "#ffffff" : "#141414";
-      sctx.font = "700 18px sans-serif";
-      sctx.textAlign = "center";
-      sctx.fillText("CLASSICO.LOVE", stripCanvas.width / 2, 24);
-
-      for (let i = 0; i < count; i++) {
-        const y = topPad + i * (photoH + gap);
-        sctx.fillStyle = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.06)";
-        sctx.fillRect(padX, y, photoW, photoH);
-        const frameCanvas = capturedCanvases[i];
-        if (frameCanvas) {
-          sctx.drawImage(frameCanvas, padX, y, photoW, photoH);
-        }
-      }
-
-      const bottomBase = topPad + count * photoH + (count - 1) * gap + 32;
-      const note = captionInput.value.trim();
-      const dateStr = new Date().toLocaleDateString("en-CA");
-
-      sctx.fillStyle = dark ? "#f5f5f5" : "#1f1f1f";
-      sctx.font = "600 19px sans-serif";
-      sctx.textAlign = "center";
-      if (note) {
-        sctx.fillText(note, stripCanvas.width / 2, bottomBase);
-      }
-
-      sctx.fillStyle = dark ? "rgba(255,255,255,0.72)" : "rgba(0,0,0,0.62)";
-      sctx.font = "400 12px sans-serif";
-      sctx.fillText(dateStr + "  •  Dema.dagash.2026", stripCanvas.width / 2, bottomBase + (note ? 28 : 10));
-
-      if (capturedCanvases.length) {
-        pngPreview.src = stripCanvas.toDataURL("image/png");
-      }
-    }
-
-    async function handleTakeStrip() {
-      if (busy) return;
-      if (!useStudioFallback && (!video.srcObject || video.readyState < 2)) {
-        startStudioLoop();
-      }
-      busy = true;
-      snapBtn.disabled = true;
-      capturedCanvases = [];
-      const total = parseInt(shotsSelect.value, 10) || 4;
-
-      for (let i = 0; i < total; i++) {
-        if (i > 0) {
-          statusEl.textContent = `Get ready for shot ${i + 1} of ${total}...`;
-          await wait(1100);
-        } else {
-          statusEl.textContent = `Shot 1 of ${total} — get ready...`;
-          await wait(500);
-        }
-        await runCountdown();
-        capturedCanvases.push(captureSingleFrame(i));
-        renderStrip();
-        statusEl.textContent = `Captured shot ${i + 1} of ${total}.`;
-        if (i < total - 1) {
-          await wait(700);
-        }
-      }
-
-      pngPreview.src = stripCanvas.toDataURL("image/png");
-      pngPreview.style.display = "block";
-      statusEl.textContent = "Strip ready to save or print.";
-      snapBtn.disabled = false;
-      busy = false;
-    }
-
-    async function handleSavePng() {
-      renderStrip();
-      const dataUrl = stripCanvas.toDataURL("image/png");
-      pngPreview.src = dataUrl;
-      pngPreview.style.display = "block";
-
-      try {
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
-        const file = new File([blob], "classico-love-strip.png", { type: "image/png" });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: "CLASSICO.LOVE Strip" });
-          statusEl.textContent = "Saved / shared.";
-          return;
-        }
-      } catch (e) {}
-
-      const link = document.createElement("a");
-      link.download = "classico-love-strip.png";
-      link.href = dataUrl;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      statusEl.textContent = "PNG ready — you can also long-press the preview image.";
-    }
-
-    filterSelect.addEventListener("change", () => {
-      applyVisualClasses();
-      if (capturedCanvases.length) renderStrip();
-    });
-    shotsSelect.addEventListener("change", renderStrip);
-    cameraSelect.addEventListener("change", () => {
-      initCamera();
-    });
-    frameColorInput.addEventListener("input", () => {
-      syncColorUI();
-      renderStrip();
-    });
-    frameColorInput.addEventListener("change", () => {
-      syncColorUI();
-      renderStrip();
-    });
-    captionInput.addEventListener("input", renderStrip);
-    snapBtn.addEventListener("click", handleTakeStrip);
-    retakeBtn.addEventListener("click", () => {
-      capturedCanvases = [];
-      pngPreview.style.display = "none";
-      renderStrip();
-      statusEl.textContent = "Cleared.";
-    });
-    cameraBtn.addEventListener("click", () => {
-      if (!useStudioFallback) {
-        startStudioLoop();
-        statusEl.textContent = "Switched to Studio pose.";
-      } else {
-        initCamera();
-      }
-    });
-    savePngBtn.addEventListener("click", handleSavePng);
-    printBtn.addEventListener("click", () => {
-      renderStrip();
-      window.print();
-    });
-
-    syncColorUI();
-    renderStrip();
-    initCamera();
-  </script>
-</body>
-</html>
+          tctx.scale(-1, 1
